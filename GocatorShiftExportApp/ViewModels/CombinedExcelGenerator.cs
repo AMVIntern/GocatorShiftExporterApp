@@ -16,7 +16,7 @@ namespace GocatorShiftExportApp.ViewModels
 
         public CombinedExcelGenerator(
             string gocatorCombinedFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorReport",
-            string s1Folder = @"C:\AMV\DLDataLogs",
+            string s1Folder = @"C:\VisionAppLogs\Station1Defects",
             string s2Folder = @"X:",
             string combinedReportFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorShiftCombinedCsv")
         {
