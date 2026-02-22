@@ -12,7 +12,7 @@ class Program
     static void Main(string[] args)
     {
         // Load configuration from JSON file
-        string configPath = @"C:\AMV\Gocator\Config\config.json"; // Adjust path as needed
+        string configPath = @"C:\AMV\GocatorShiftExporterApp\config.json"; // Adjust path as needed
         EmailData emailData = LoadConfig(configPath);
         if (emailData == null)
         {
@@ -58,7 +58,7 @@ class Program
                 // Format: Combined_Report_Shift_1_28-JAN-2026
                 string shift = "Unknown";
                 string date = DateTime.Now.ToString("dd-MMM-yyyy");
-                
+
                 if (fileName.Contains("Shift_"))
                 {
                     int shiftIndex = fileName.IndexOf("Shift_") + 6;
@@ -76,7 +76,7 @@ class Program
 
                 // Update email data for combined report
                 emailData.AttachmentPath = excelFilePath;
-                emailData.Subject = $"AMV Combined Station Report - Shift {shift} - {date}";
+                emailData.Subject = $"AMV Combined Report - Shift {shift} - {date}";
                 emailData.Body = $"Please find attached the Gocator, Station 1 & Station 2 Report for {date} corresponding to Shift {shift}.";
 
                 // Send email
@@ -113,9 +113,9 @@ class Program
             // Weekdays (Mon–Fri): 06:00, 14:00, 22:00
             TimeSpan[] weekdaySlots =
             {
-            new TimeSpan(6, 0, 0),
-            new TimeSpan(14, 0, 0),
-            new TimeSpan(22, 0, 0)
+            new TimeSpan(6, 2, 0),
+            new TimeSpan(14, 2, 0),
+            new TimeSpan(22, 2, 0)
         };
 
             foreach (var slot in weekdaySlots)
@@ -195,7 +195,7 @@ class Program
             using (MailMessage mail = new MailMessage())
             {
                 mail.From = new MailAddress(emailData.FromEmail);
-                
+
                 // Add multiple recipients from ToEmails list
                 if (emailData.ToEmails != null && emailData.ToEmails.Any())
                 {

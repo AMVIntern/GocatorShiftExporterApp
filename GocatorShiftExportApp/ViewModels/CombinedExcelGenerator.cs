@@ -9,18 +9,21 @@ namespace GocatorShiftExportApp.ViewModels
 {
     public class CombinedExcelGenerator
     {
-        private readonly string _combinedFolder;
+        private readonly string _gocatorCombinedFolder;
         private readonly string _s1Folder;
         private readonly string _s2Folder;
+        private readonly string _combinedReportFolder;
 
         public CombinedExcelGenerator(
-            string combinedFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Combined",
-            string s1Folder = @"E:\AMV\GocatorShiftExportApp\Csvs\S1_DLDataLogs",
-            string s2Folder = @"E:\AMV\GocatorShiftExportApp\Csvs\S2_DLDataLogs")
+            string gocatorCombinedFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorReport",
+            string s1Folder = @"C:\AMV\DLDataLogs",
+            string s2Folder = @"X:",
+            string combinedReportFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorShiftCombinedCsv")
         {
-            _combinedFolder = combinedFolder;
+            _gocatorCombinedFolder = gocatorCombinedFolder;
             _s1Folder = s1Folder;
             _s2Folder = s2Folder;
+            _combinedReportFolder = combinedReportFolder;
         }
 
         public string GenerateCombinedExcelReport()
@@ -31,7 +34,7 @@ namespace GocatorShiftExportApp.ViewModels
                 ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
 
                 // Find the most recent combined Gocator CSV file
-                string gocatorCsvFile = Directory.GetFiles(_combinedFolder, "Gocator_Report_*.csv")
+                string gocatorCsvFile = Directory.GetFiles(_gocatorCombinedFolder, "Gocator_Report_*.csv")
                     .OrderByDescending(f => File.GetLastWriteTime(f))
                     .FirstOrDefault();
 
@@ -95,7 +98,7 @@ namespace GocatorShiftExportApp.ViewModels
                 }
 
                 // Create Excel file
-                string excelFileName = Path.Combine(_combinedFolder, $"Combined_Report_Shift_{shift}_{date}.xlsx");
+                string excelFileName = Path.Combine(_combinedReportFolder, $"Combined_Report_Shift_{shift}_{date}.xlsx");
                 CreateExcelFile(excelFileName, gocatorData, s1Data, s2Data);
 
                 Console.WriteLine($"Combined Excel file saved to: {excelFileName}");
@@ -169,7 +172,6 @@ namespace GocatorShiftExportApp.ViewModels
                     subHeaders = lines[1].Split(',').Select(h => h.Trim()).ToArray();
                     if (subHeaders.Length != headers.Length)
                     {
-                        // Pad or trim to match header count
                         var list = new List<string>(subHeaders);
                         while (list.Count < headers.Length) list.Add("");
                         if (list.Count > headers.Length) list = list.Take(headers.Length).ToList();
@@ -191,7 +193,7 @@ namespace GocatorShiftExportApp.ViewModels
                     // Store data by index to handle duplicate column names
                     var rowData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     var rowValues = new string[headers.Length]; // Store values by index
-                    
+
                     for (int j = 0; j < headers.Length; j++)
                     {
                         rowValues[j] = values[j].Trim();
@@ -571,28 +573,32 @@ namespace GocatorShiftExportApp.ViewModels
             // Reorder headers: Station, Date, Timestamp, then rest
             var reorderedHeaders = new List<string>();
             var processedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            
+
+            // Add Station first
             string stationHeader = headers.FirstOrDefault(h => h.Equals("Station", StringComparison.OrdinalIgnoreCase));
             if (stationHeader != null)
             {
                 reorderedHeaders.Add(stationHeader);
                 processedHeaders.Add(stationHeader);
             }
-            
+
+            // Add Date second
             string dateHeader = headers.FirstOrDefault(h => h.Equals("Date", StringComparison.OrdinalIgnoreCase));
             if (dateHeader != null)
             {
                 reorderedHeaders.Add(dateHeader);
                 processedHeaders.Add(dateHeader);
             }
-            
+
+            // Add Timestamp third
             string timestampHeader = headers.FirstOrDefault(h => h.Equals("Timestamp", StringComparison.OrdinalIgnoreCase));
             if (timestampHeader != null)
             {
                 reorderedHeaders.Add(timestampHeader);
                 processedHeaders.Add(timestampHeader);
             }
-            
+
+            // Add rest of the headers in original order
             foreach (var header in headers)
             {
                 if (!processedHeaders.Contains(header))
@@ -737,7 +743,7 @@ namespace GocatorShiftExportApp.ViewModels
             // Reorder headers: Station, Date, Timestamp, then rest
             var reorderedHeaders = new List<string>();
             var processedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            
+
             // Add Station first
             string stationHeader = shiftData.Headers.FirstOrDefault(h => h.Equals("Station", StringComparison.OrdinalIgnoreCase));
             if (stationHeader != null)
@@ -745,7 +751,7 @@ namespace GocatorShiftExportApp.ViewModels
                 reorderedHeaders.Add(stationHeader);
                 processedHeaders.Add(stationHeader);
             }
-            
+
             // Add Date second
             string dateHeader = shiftData.Headers.FirstOrDefault(h => h.Equals("Date", StringComparison.OrdinalIgnoreCase));
             if (dateHeader != null)
@@ -753,7 +759,7 @@ namespace GocatorShiftExportApp.ViewModels
                 reorderedHeaders.Add(dateHeader);
                 processedHeaders.Add(dateHeader);
             }
-            
+
             // Add Timestamp third
             string timestampHeader = shiftData.Headers.FirstOrDefault(h => h.Equals("Timestamp", StringComparison.OrdinalIgnoreCase));
             if (timestampHeader != null)
@@ -761,7 +767,7 @@ namespace GocatorShiftExportApp.ViewModels
                 reorderedHeaders.Add(timestampHeader);
                 processedHeaders.Add(timestampHeader);
             }
-            
+
             // Add rest of the headers in original order
             foreach (var header in shiftData.Headers)
             {
@@ -847,7 +853,7 @@ namespace GocatorShiftExportApp.ViewModels
                     for (int col = 1; col <= reorderedHeaders.Count; col++)
                     {
                         string header = reorderedHeaders[col - 1];
-                        
+
                         // Replace Timestamp with Gocator timestamp (Gocator is source of truth)
                         if (header.Equals("Timestamp", StringComparison.OrdinalIgnoreCase))
                         {
@@ -879,7 +885,7 @@ namespace GocatorShiftExportApp.ViewModels
                                             headerCount++;
                                         }
                                     }
-                                    
+
                                     // Find the nth occurrence of this header in original headers
                                     int occurrenceCount = 0;
                                     for (int origIdx = 0; origIdx < shiftData.Headers.Length; origIdx++)
@@ -897,7 +903,7 @@ namespace GocatorShiftExportApp.ViewModels
                                     break;
                                 }
                             }
-                            
+
                             // Get value from matched row using index
                             string value = "";
                             if (originalIndex >= 0 && matchedRow.Values != null && originalIndex < matchedRow.Values.Length)
@@ -909,7 +915,7 @@ namespace GocatorShiftExportApp.ViewModels
                                 // Fallback to dictionary lookup for key columns
                                 value = matchedRow.Data[header];
                             }
-                            
+
                             sheet.Cells[excelRow, col].Value = value;
                         }
                     }
@@ -920,7 +926,7 @@ namespace GocatorShiftExportApp.ViewModels
                     for (int col = 1; col <= reorderedHeaders.Count; col++)
                     {
                         string header = reorderedHeaders[col - 1];
-                        
+
                         if (keyColumns.Contains(header))
                         {
                             // For key columns, try to get from Gocator or leave empty

@@ -23,9 +23,9 @@ namespace GocatorShiftExportApp.ViewModels
         {
             try
             {
-                string topFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Top";
-                string bottomFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Bottom";
-                string combinedFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Combined";
+                string topFolder = @"Y:\Top";
+                string bottomFolder = @"Y:\Bottom";
+                string combinedFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorReport";
 
                 // Create combined folder if it doesn't exist
                 Directory.CreateDirectory(combinedFolder);
