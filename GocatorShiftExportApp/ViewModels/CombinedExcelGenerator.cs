@@ -12,17 +12,20 @@ namespace GocatorShiftExportApp.ViewModels
         private readonly string _gocatorCombinedFolder;
         private readonly string _s1Folder;
         private readonly string _s2Folder;
+        private readonly string _s4Folder;
         private readonly string _combinedReportFolder;
 
         public CombinedExcelGenerator(
             string gocatorCombinedFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorReport",
             string s1Folder = @"C:\VisionAppLogs\Station1Defects",
             string s2Folder = @"X:",
+            string s4Folder = @"X:\Station4Defects",
             string combinedReportFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorShiftCombinedCsv")
         {
             _gocatorCombinedFolder = gocatorCombinedFolder;
             _s1Folder = s1Folder;
             _s2Folder = s2Folder;
+            _s4Folder = s4Folder;
             _combinedReportFolder = combinedReportFolder;
         }
 
@@ -58,11 +61,12 @@ namespace GocatorShiftExportApp.ViewModels
                 string shift = ExtractShiftFromFile(gocatorCsvFile, gocatorData);
                 string date = ExtractDateFromFile(gocatorCsvFile, gocatorData);
 
-                // Find corresponding S1 and S2 shift files
+                // Find corresponding S1, S2 and S4 shift files
                 string s1File = FindShiftFile(_s1Folder, shift, date);
                 string s2File = FindShiftFile(_s2Folder, shift, date);
+                string s4File = FindShiftFile(_s4Folder, shift, date);
 
-                if (s1File == null && s2File == null)
+                if (s1File == null && s2File == null && s4File == null)
                 {
                     Console.WriteLine($"No shift files found for Shift {shift} and Date {date}.");
                     return null;
@@ -71,6 +75,7 @@ namespace GocatorShiftExportApp.ViewModels
                 // Read shift files
                 ShiftData s1Data = null;
                 ShiftData s2Data = null;
+                ShiftData s4Data = null;
 
                 if (s1File != null)
                 {
@@ -82,6 +87,12 @@ namespace GocatorShiftExportApp.ViewModels
                 {
                     Console.WriteLine($"Processing S2 file: {Path.GetFileName(s2File)}");
                     s2Data = ReadShiftFile(s2File, "S2");
+                }
+
+                if (s4File != null)
+                {
+                    Console.WriteLine($"Processing S4 file: {Path.GetFileName(s4File)}");
+                    s4Data = ReadShiftFile(s4File, "S4");
                 }
 
                 // Calculate timestamps for Gocator data
@@ -96,10 +107,14 @@ namespace GocatorShiftExportApp.ViewModels
                 {
                     CalculateShiftTimestamps(s2Data);
                 }
+                if (s4Data != null)
+                {
+                    CalculateShiftTimestamps(s4Data);
+                }
 
                 // Create Excel file
                 string excelFileName = Path.Combine(_combinedReportFolder, $"Combined_Report_Shift_{shift}_{date}.xlsx");
-                CreateExcelFile(excelFileName, gocatorData, s1Data, s2Data);
+                CreateExcelFile(excelFileName, gocatorData, s1Data, s2Data, s4Data);
 
                 Console.WriteLine($"Combined Excel file saved to: {excelFileName}");
                 return excelFileName;
@@ -343,6 +358,15 @@ namespace GocatorShiftExportApp.ViewModels
             CalculateFullTimestamps(shiftData.Rows, dateCol, timestampCol);
         }
 
+        private static string GetStationDisplayName(string station)
+        {
+            if (string.IsNullOrEmpty(station)) return "";
+            if (station.Equals("S1", StringComparison.OrdinalIgnoreCase)) return "Station1";
+            if (station.Equals("S2", StringComparison.OrdinalIgnoreCase)) return "Station2";
+            if (station.Equals("S4", StringComparison.OrdinalIgnoreCase)) return "Station4";
+            return station;
+        }
+
         private void CalculateFullTimestamps(List<CsvRow> rows, string dateCol, string timestampCol)
         {
             foreach (var row in rows)
@@ -476,7 +500,7 @@ namespace GocatorShiftExportApp.ViewModels
             }
         }
 
-        private void CreateExcelFile(string filePath, CsvData gocatorData, ShiftData? s1Data, ShiftData? s2Data)
+        private void CreateExcelFile(string filePath, CsvData gocatorData, ShiftData? s1Data, ShiftData? s2Data, ShiftData? s4Data)
         {
             using (var package = new ExcelPackage())
             {
@@ -510,6 +534,17 @@ namespace GocatorShiftExportApp.ViewModels
                     WriteEmptyShiftSheet(s2Sheet, gocatorData, "S2");
                 }
 
+                var s4Sheet = package.Workbook.Worksheets.Add("S4_Shift_Data");
+                if (s4Data != null)
+                {
+                    MatchAndWriteShiftData(s4Sheet, gocatorData, s4Data);
+                }
+                else
+                {
+                    // If S4 file doesn't exist, try to get headers from a sample file or create default structure
+                    WriteEmptyShiftSheet(s4Sheet, gocatorData, "S4");
+                }
+
                 // Save the Excel file
                 package.SaveAs(new FileInfo(filePath));
             }
@@ -538,7 +573,7 @@ namespace GocatorShiftExportApp.ViewModels
         private void WriteEmptyShiftSheet(ExcelWorksheet sheet, CsvData gocatorData, string station)
         {
             // Try to get headers and sub-headers from a sample shift file
-            string folder = station == "S1" ? _s1Folder : _s2Folder;
+            string folder = station == "S1" ? _s1Folder : station == "S4" ? _s4Folder : _s2Folder;
             string[]? headers = null;
             string[]? subHeaders = null;
 
@@ -678,7 +713,7 @@ namespace GocatorShiftExportApp.ViewModels
                         }
                         else if (header.Equals("Station", StringComparison.OrdinalIgnoreCase))
                         {
-                            sheet.Cells[excelRow, col].Value = station;
+                            sheet.Cells[excelRow, col].Value = GetStationDisplayName(station);
                         }
                         else
                         {
@@ -968,8 +1003,7 @@ namespace GocatorShiftExportApp.ViewModels
                             }
                             else if (header.Equals("Station", StringComparison.OrdinalIgnoreCase))
                             {
-                                // Station is S1 or S2, keep empty or set based on shiftData.Station
-                                sheet.Cells[excelRow, col].Value = shiftData.Station ?? "";
+                                sheet.Cells[excelRow, col].Value = GetStationDisplayName(shiftData.Station);
                             }
                             else
                             {
