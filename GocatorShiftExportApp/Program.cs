@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -77,7 +77,7 @@ class Program
                 // Update email data for combined report
                 emailData.AttachmentPath = excelFilePath;
                 emailData.Subject = $"AMV Combined Report - Shift {shift} - {date}";
-                emailData.Body = $"Please find attached the Gocator, Station 1, Station 2 & Station 4 Report for {date} corresponding to Shift {shift}.";
+                emailData.Body = $"Please find attached the GOCATOR, TOP_LEADING_STATION, TOP_TRAILING_STATION, SIDE_STATION & BOTTOM_LEADING_STATION Report for {date} corresponding to Shift {shift}.";
 
                 // Send email
                 SendEmail(emailData);
