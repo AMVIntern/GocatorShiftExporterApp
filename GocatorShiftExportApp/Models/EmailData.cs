@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -14,7 +14,15 @@ namespace GocatorShiftExportApp.Models
         public List<string> CcEmails { get; set; }
         public string Subject { get; set; }
         public string Body { get; set; }
-        public string AttachmentPath { get; set; } // Will be set dynamically after generating the combined CSV
+        public string AttachmentPath { get; set; }
+        public List<string> AdditionalAttachmentPaths { get; set; }
+    }
+
+    public class CombinedReportResult
+    {
+        public string ExcelFilePath { get; set; }
+        public string NormalizedCsvPath { get; set; }
+        public string NormalizedZipPath { get; set; }
     }
 
     public class EmailConfig

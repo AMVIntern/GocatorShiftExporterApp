@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -48,13 +49,13 @@ class Program
 
             // Generate combined Excel file with Gocator and Shift data
             var excelGenerator = new CombinedExcelGenerator();
-            string excelFilePath = excelGenerator.GenerateCombinedExcelReport();
+            var reportResult = excelGenerator.GenerateCombinedExcelReport();
 
-            // Send email with the combined Excel file
-            if (!string.IsNullOrEmpty(excelFilePath) && File.Exists(excelFilePath))
+            // Send email with the combined Excel file (and optional normalized CSV if row count exceeded limit)
+            if (reportResult != null && !string.IsNullOrEmpty(reportResult.ExcelFilePath) && File.Exists(reportResult.ExcelFilePath))
             {
                 // Extract shift and date from filename for email subject/body
-                string fileName = Path.GetFileNameWithoutExtension(excelFilePath);
+                string fileName = Path.GetFileNameWithoutExtension(reportResult.ExcelFilePath);
                 // Format: Combined_Report_Shift_1_28-JAN-2026
                 string shift = "Unknown";
                 string date = DateTime.Now.ToString("dd-MMM-yyyy");
@@ -74,10 +75,16 @@ class Program
                     }
                 }
 
-                // Update email data for combined report
-                emailData.AttachmentPath = excelFilePath;
+                // Update email data for combined report (attach zip of normalized CSV when available)
+                emailData.AttachmentPath = reportResult.ExcelFilePath;
+                string normalizedAttachment = !string.IsNullOrEmpty(reportResult.NormalizedZipPath) && File.Exists(reportResult.NormalizedZipPath)
+                    ? reportResult.NormalizedZipPath
+                    : (!string.IsNullOrEmpty(reportResult.NormalizedCsvPath) && File.Exists(reportResult.NormalizedCsvPath) ? reportResult.NormalizedCsvPath : null);
+                emailData.AdditionalAttachmentPaths = normalizedAttachment != null ? new List<string> { normalizedAttachment } : null;
                 emailData.Subject = $"AMV Combined Report - Shift {shift} - {date}";
-                emailData.Body = $"Please find attached the GOCATOR, TOP_LEADING_STATION, TOP_TRAILING_STATION, SIDE_STATION & BOTTOM_LEADING_STATION Report for {date} corresponding to Shift {shift}.";
+                emailData.Body = emailData.AdditionalAttachmentPaths != null
+                    ? $"Please find attached the AMV Combined Report for Shift {shift}, {date}. The Excel file contains: GOCATOR, TOP_LEADING_STATION, TOP_TRAILING_STATION, SIDE_STATION, BOTTOM_LEADING_STATION. A zipped Combined Power BI report (CSV) is also included for use in Power BI."
+                    : $"Please find attached the AMV Combined Report for Shift {shift}, {date}. The Excel file contains: GOCATOR, TOP_LEADING_STATION, TOP_TRAILING_STATION, SIDE_STATION, BOTTOM_LEADING_STATION.";
 
                 // Send email
                 SendEmail(emailData);
@@ -189,79 +196,102 @@ class Program
 
     private static bool SendEmail(EmailData emailData)
     {
-        try
+        if (emailData.ToEmails == null || !emailData.ToEmails.Any())
         {
-            // Create the mail message
-            using (MailMessage mail = new MailMessage())
+            Console.WriteLine("No recipients specified.");
+            return false;
+        }
+        if (!string.IsNullOrEmpty(emailData.AttachmentPath) && !File.Exists(emailData.AttachmentPath))
+        {
+            Console.WriteLine("Attachment file not found.");
+            return false;
+        }
+        if (emailData.AdditionalAttachmentPaths != null)
+        {
+            foreach (var path in emailData.AdditionalAttachmentPaths)
             {
-                mail.From = new MailAddress(emailData.FromEmail);
-
-                // Add multiple recipients from ToEmails list
-                if (emailData.ToEmails != null && emailData.ToEmails.Any())
+                if (!string.IsNullOrEmpty(path) && !File.Exists(path))
                 {
-                    foreach (var toEmail in emailData.ToEmails)
-                    {
-                        mail.To.Add(toEmail);
-                    }
-                }
-                else
-                {
-                    Console.WriteLine("No recipients specified.");
+                    Console.WriteLine($"Additional attachment not found: {path}");
                     return false;
-                }
-
-                // CC
-                if (emailData.CcEmails != null && emailData.CcEmails.Any())
-                {
-                    foreach (var ccEmail in emailData.CcEmails)
-                    {
-                        mail.CC.Add(ccEmail);
-                    }
-                }
-
-                mail.Subject = emailData.Subject;
-                mail.Body = emailData.Body;
-                mail.IsBodyHtml = false;
-
-                // Attach the file if it exists
-                if (!string.IsNullOrEmpty(emailData.AttachmentPath) && File.Exists(emailData.AttachmentPath))
-                {
-                    Attachment attachment = new Attachment(emailData.AttachmentPath);
-                    mail.Attachments.Add(attachment);
-                }
-                else if (!string.IsNullOrEmpty(emailData.AttachmentPath))
-                {
-                    Console.WriteLine("Attachment file not found.");
-                    return false;
-                }
-
-                // Configure the SMTP client
-                using (SmtpClient smtpClient = new SmtpClient("smtp.gmail.com", 587))
-                {
-                    smtpClient.EnableSsl = true;
-                    smtpClient.UseDefaultCredentials = false;
-                    smtpClient.Credentials = new NetworkCredential(emailData.FromEmail, emailData.AppPassword);
-                    smtpClient.DeliveryMethod = SmtpDeliveryMethod.Network;
-
-                    // Send the email
-                    smtpClient.Send(mail);
-                    Console.WriteLine("Email sent successfully!");
-                    return true;
                 }
             }
         }
-        catch (SmtpException ex)
+
+        const int maxAttempts = 3;
+        const int delayBetweenAttemptsMs = 5000;
+        const int smtpTimeoutMs = 300000; // 5 minutes
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            Console.WriteLine($"SMTP Error: {ex.Message}");
-            Console.WriteLine($"Status Code: {ex.StatusCode}");
-            if (ex.InnerException != null)
-                Console.WriteLine($"Inner Exception: {ex.InnerException.Message}");
-            return false;
+            try
+            {
+                using (MailMessage mail = new MailMessage())
+                {
+                    mail.From = new MailAddress(emailData.FromEmail);
+                    foreach (var toEmail in emailData.ToEmails)
+                        mail.To.Add(toEmail);
+                    if (emailData.CcEmails != null && emailData.CcEmails.Any())
+                    {
+                        foreach (var ccEmail in emailData.CcEmails)
+                            mail.CC.Add(ccEmail);
+                    }
+                    mail.Subject = emailData.Subject;
+                    mail.Body = emailData.Body;
+                    mail.IsBodyHtml = false;
+                    if (!string.IsNullOrEmpty(emailData.AttachmentPath) && File.Exists(emailData.AttachmentPath))
+                        mail.Attachments.Add(new Attachment(emailData.AttachmentPath));
+                    if (emailData.AdditionalAttachmentPaths != null)
+                    {
+                        foreach (var path in emailData.AdditionalAttachmentPaths)
+                        {
+                            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                                mail.Attachments.Add(new Attachment(path));
+                        }
+                    }
+
+                    using (SmtpClient smtpClient = new SmtpClient("smtp.gmail.com", 587))
+                    {
+                        smtpClient.EnableSsl = true;
+                        smtpClient.UseDefaultCredentials = false;
+                        smtpClient.Credentials = new NetworkCredential(emailData.FromEmail, emailData.AppPassword);
+                        smtpClient.DeliveryMethod = SmtpDeliveryMethod.Network;
+                        smtpClient.Timeout = smtpTimeoutMs;
+
+                        smtpClient.Send(mail);
+                        Console.WriteLine("Email sent successfully!");
+                        return true;
+                    }
+                }
+            }
+            catch (SmtpException ex)
+            {
+                Console.WriteLine($"SMTP attempt {attempt}/{maxAttempts} failed: {ex.Message}");
+                Console.WriteLine($"Status Code: {ex.StatusCode}");
+                if (ex.InnerException != null)
+                    Console.WriteLine($"Inner: {ex.InnerException.Message}");
+                if (attempt < maxAttempts)
+                {
+                    Console.WriteLine($"Retrying in {delayBetweenAttemptsMs / 1000} seconds...");
+                    Thread.Sleep(delayBetweenAttemptsMs);
+                }
+                else
+                    return false;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Attempt {attempt}/{maxAttempts} failed: {ex.Message}");
+                if (ex.InnerException != null)
+                    Console.WriteLine($"Inner: {ex.InnerException.Message}");
+                if (attempt < maxAttempts)
+                {
+                    Console.WriteLine($"Retrying in {delayBetweenAttemptsMs / 1000} seconds...");
+                    Thread.Sleep(delayBetweenAttemptsMs);
+                }
+                else
+                    return false;
+            }
         }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"General Error: {ex.Message}");
-            return false;
-        }
+        return false;
     }
 }

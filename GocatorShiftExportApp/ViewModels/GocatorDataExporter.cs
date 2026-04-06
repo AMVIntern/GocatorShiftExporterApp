@@ -1,4 +1,4 @@
-﻿using GocatorShiftExportApp.Models;
+using GocatorShiftExportApp.Models;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Mail;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace GocatorShiftExportApp.ViewModels
@@ -23,9 +24,10 @@ namespace GocatorShiftExportApp.ViewModels
         {
             try
             {
-                string topFolder = @"Y:\Top";
-                string bottomFolder = @"Y:\Bottom";
-                string combinedFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorReport";
+                string topFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Top";
+                string bottomFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Bottom";
+                string combinedFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Combined";
+
 
                 // Create combined folder if it doesn't exist
                 Directory.CreateDirectory(combinedFolder);
@@ -352,77 +354,88 @@ namespace GocatorShiftExportApp.ViewModels
 
         public bool SendEmail()
         {
-            try
+            const int maxAttempts = 3;
+            const int delayBetweenAttemptsMs = 5000;
+            const int smtpTimeoutMs = 300000; // 5 minutes
+
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                // Create the mail message
-                using (MailMessage mail = new MailMessage())
+                try
                 {
-                    mail.From = new MailAddress(_emailData.FromEmail); // Corrected to FromEmail
-                                                                       // Add multiple recipients from ToEmails list
-                    if (_emailData.ToEmails != null)
+                    // Create the mail message (new instance per attempt - MailMessage cannot be reused)
+                    using (MailMessage mail = new MailMessage())
                     {
-                        foreach (var toEmail in _emailData.ToEmails)
+                        mail.From = new MailAddress(_emailData.FromEmail);
+                        if (_emailData.ToEmails != null)
                         {
-                            mail.To.Add(toEmail);
+                            foreach (var toEmail in _emailData.ToEmails)
+                                mail.To.Add(toEmail);
                         }
-                    }
-                    else
-                    {
-                        Console.WriteLine("No recipients specified.");
-                        return false;
-                    }
-                    // CC
-                    if (_emailData.CcEmails != null && _emailData.CcEmails.Any())
-                    {
-                        foreach (var ccEmail in _emailData.CcEmails)
+                        else
                         {
-                            mail.CC.Add(ccEmail);
+                            Console.WriteLine("No recipients specified.");
+                            return false;
                         }
-                    }
-                    mail.Subject = _emailData.Subject;
-                    mail.Body = _emailData.Body;
-                    mail.IsBodyHtml = false;
+                        if (_emailData.CcEmails != null && _emailData.CcEmails.Any())
+                        {
+                            foreach (var ccEmail in _emailData.CcEmails)
+                                mail.CC.Add(ccEmail);
+                        }
+                        mail.Subject = _emailData.Subject;
+                        mail.Body = _emailData.Body;
+                        mail.IsBodyHtml = false;
 
-                    // Attach the file if it exists
-                    if (!string.IsNullOrEmpty(_emailData.AttachmentPath) && File.Exists(_emailData.AttachmentPath))
-                    {
-                        Attachment attachment = new Attachment(_emailData.AttachmentPath);
-                        mail.Attachments.Add(attachment);
-                    }
-                    else if (!string.IsNullOrEmpty(_emailData.AttachmentPath))
-                    {
-                        Console.WriteLine("Attachment file not found.");
-                        return false;
-                    }
+                        if (!string.IsNullOrEmpty(_emailData.AttachmentPath) && File.Exists(_emailData.AttachmentPath))
+                        {
+                            mail.Attachments.Add(new Attachment(_emailData.AttachmentPath));
+                        }
+                        else if (!string.IsNullOrEmpty(_emailData.AttachmentPath))
+                        {
+                            Console.WriteLine("Attachment file not found.");
+                            return false;
+                        }
 
-                    // Configure the SMTP client
-                    using (SmtpClient smtpClient = new SmtpClient("smtp.gmail.com", 587))
-                    {
-                        smtpClient.EnableSsl = true;
-                        smtpClient.UseDefaultCredentials = false;
-                        smtpClient.Credentials = new NetworkCredential(_emailData.FromEmail, _emailData.AppPassword);
-                        smtpClient.DeliveryMethod = SmtpDeliveryMethod.Network;
+                        using (SmtpClient smtpClient = new SmtpClient("smtp.gmail.com", 587))
+                        {
+                            smtpClient.EnableSsl = true;
+                            smtpClient.UseDefaultCredentials = false;
+                            smtpClient.Credentials = new NetworkCredential(_emailData.FromEmail, _emailData.AppPassword);
+                            smtpClient.DeliveryMethod = SmtpDeliveryMethod.Network;
+                            smtpClient.Timeout = smtpTimeoutMs;
 
-                        // Send the email
-                        smtpClient.Send(mail);
-                        Console.WriteLine("Email sent successfully!");
-                        return true;
+                            smtpClient.Send(mail);
+                            Console.WriteLine("Email sent successfully!");
+                            return true;
+                        }
                     }
                 }
+                catch (SmtpException ex)
+                {
+                    Console.WriteLine($"SMTP attempt {attempt}/{maxAttempts} failed: {ex.Message}");
+                    Console.WriteLine($"Status Code: {ex.StatusCode}");
+                    if (ex.InnerException != null)
+                        Console.WriteLine($"Inner: {ex.InnerException.Message}");
+                    if (attempt < maxAttempts)
+                    {
+                        Console.WriteLine($"Retrying in {delayBetweenAttemptsMs / 1000} seconds...");
+                        Thread.Sleep(delayBetweenAttemptsMs);
+                    }
+                    else
+                        return false;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Attempt {attempt}/{maxAttempts} failed: {ex.Message}");
+                    if (attempt < maxAttempts)
+                    {
+                        Console.WriteLine($"Retrying in {delayBetweenAttemptsMs / 1000} seconds...");
+                        Thread.Sleep(delayBetweenAttemptsMs);
+                    }
+                    else
+                        return false;
+                }
             }
-            catch (SmtpException ex)
-            {
-                Console.WriteLine($"SMTP Error: {ex.Message}");
-                Console.WriteLine($"Status Code: {ex.StatusCode}");
-                if (ex.InnerException != null)
-                    Console.WriteLine($"Inner Exception: {ex.InnerException.Message}");
-                return false;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"General Error: {ex.Message}");
-                return false;
-            }
+            return false;
         }
 
         private static string GetCurrentShift(DateTime now)

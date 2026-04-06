@@ -3,7 +3,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Text;
+using GocatorShiftExportApp.Models;
 
 namespace GocatorShiftExportApp.ViewModels
 {
@@ -17,12 +20,12 @@ namespace GocatorShiftExportApp.ViewModels
         private readonly string _combinedReportFolder;
 
         public CombinedExcelGenerator(
-            string gocatorCombinedFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorReport",
-            string s1Folder = @"C:\VisionAppLogs\Station1Defects",
-            string s2Folder = @"X:",
-            string s4Folder = @"X:\Station4Defects",
-            string s5Folder = @"X:\Station5Defects",
-            string combinedReportFolder = @"C:\AMV\GocatorShiftExporterApp\GocatorShiftCombinedCsv")
+            string gocatorCombinedFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Combined",
+            string s1Folder = @"E:\AMV\GocatorShiftExportApp\Csvs\S1_DLDataLogs",
+            string s2Folder = @"E:\AMV\GocatorShiftExportApp\Csvs\S2_DLDataLogs",
+            string s4Folder = @"E:\AMV\GocatorShiftExportApp\Csvs\Station4Defects",
+            string s5Folder = @"E:\AMV\GocatorShiftExportApp\Csvs\Station5Defects",
+            string combinedReportFolder = @"E:\AMV\GocatorShiftExportApp\Csvs\Combined")
         {
             _gocatorCombinedFolder = gocatorCombinedFolder;
             _s1Folder = s1Folder;
@@ -32,7 +35,7 @@ namespace GocatorShiftExportApp.ViewModels
             _combinedReportFolder = combinedReportFolder;
         }
 
-        public string GenerateCombinedExcelReport()
+        public CombinedReportResult GenerateCombinedExcelReport()
         {
             try
             {
@@ -129,10 +132,15 @@ namespace GocatorShiftExportApp.ViewModels
 
                 // Create Excel file
                 string excelFileName = Path.Combine(_combinedReportFolder, $"Combined_Report_Shift_{shift}_{date}.xlsx");
-                CreateExcelFile(excelFileName, gocatorData, s1Data, s2Data, s4Data, s5Data);
+                CreateExcelFile(excelFileName, gocatorData, s1Data, s2Data, s4Data, s5Data, out string normalizedCsvPath, out string normalizedZipPath);
 
                 Console.WriteLine($"Combined Excel file saved to: {excelFileName}");
-                return excelFileName;
+                if (!string.IsNullOrEmpty(normalizedCsvPath))
+                    Console.WriteLine($"Normalized report saved to CSV: {normalizedCsvPath}");
+                if (!string.IsNullOrEmpty(normalizedZipPath))
+                    Console.WriteLine($"Normalized report zip created: {normalizedZipPath}");
+
+                return new CombinedReportResult { ExcelFilePath = excelFileName, NormalizedCsvPath = normalizedCsvPath, NormalizedZipPath = normalizedZipPath };
             }
             catch (Exception ex)
             {
@@ -516,8 +524,11 @@ namespace GocatorShiftExportApp.ViewModels
             }
         }
 
-        private void CreateExcelFile(string filePath, CsvData gocatorData, ShiftData? s1Data, ShiftData? s2Data, ShiftData? s4Data, ShiftData? s5Data)
+        private void CreateExcelFile(string filePath, CsvData gocatorData, ShiftData? s1Data, ShiftData? s2Data, ShiftData? s4Data, ShiftData? s5Data, out string normalizedCsvPath, out string normalizedZipPath)
         {
+            normalizedCsvPath = null;
+            normalizedZipPath = null;
+            string normalizedCsvOutputPath = Path.Combine(Path.GetDirectoryName(filePath), Path.GetFileNameWithoutExtension(filePath).Replace("Combined_Report", "Combined_Power_BI_Report") + ".csv");
             using (var package = new ExcelPackage())
             {
                 // Sheet 1: Gocator Combined Data
@@ -572,8 +583,36 @@ namespace GocatorShiftExportApp.ViewModels
                     WriteEmptyShiftSheet(s5Sheet, gocatorData, "S5");
                 }
 
+                // Normalized report: always written to CSV only (no Excel sheet), then zipped for email attachment
+                normalizedCsvPath = WriteNormalizedReportToCsv(normalizedCsvOutputPath, gocatorData, s1Data, s2Data, s4Data, s5Data);
+                if (!string.IsNullOrEmpty(normalizedCsvPath) && File.Exists(normalizedCsvPath))
+                    normalizedZipPath = CreateNormalizedCsvZip(normalizedCsvPath);
+
                 // Save the Excel file
                 package.SaveAs(new FileInfo(filePath));
+            }
+        }
+
+        private static string CreateNormalizedCsvZip(string csvFilePath)
+        {
+            if (string.IsNullOrEmpty(csvFilePath) || !File.Exists(csvFilePath)) return null;
+            string zipPath = Path.ChangeExtension(csvFilePath, ".zip");
+            try
+            {
+                using (var zipStream = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create))
+                {
+                    ZipArchiveEntry entry = zip.CreateEntry(Path.GetFileName(csvFilePath), System.IO.Compression.CompressionLevel.Optimal);
+                    using (var entryStream = entry.Open())
+                    using (var csvStream = new FileStream(csvFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        csvStream.CopyTo(entryStream);
+                }
+                return zipPath;
+            }
+            catch
+            {
+                if (File.Exists(zipPath)) try { File.Delete(zipPath); } catch { }
+                return null;
             }
         }
 
@@ -595,6 +634,145 @@ namespace GocatorShiftExportApp.ViewModels
                     sheet.Cells[row + 2, col].Value = value;
                 }
             }
+        }
+
+        private static readonly HashSet<string> GocatorIgnoreColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Shift", "Top:Date", "Top:Timestamp", "Top:BoardCount", "Top:SquarenessDifference",
+            "Top:Overall Pass", "Bot:BoardCount", "Bot:Overall_Result"
+        };
+
+        private static string StripGocatorColumnPrefix(string header)
+        {
+            if (string.IsNullOrEmpty(header)) return header;
+            if (header.StartsWith("Top:", StringComparison.OrdinalIgnoreCase))
+                return header.Substring(4).Trim();
+            if (header.StartsWith("Bot:", StringComparison.OrdinalIgnoreCase))
+                return header.Substring(4).Trim();
+            return header;
+        }
+
+        private static ShiftRow FindMatchingShiftRow(DateTime? gocatorTime, List<ShiftRow> sortedShiftRows)
+        {
+            if (!gocatorTime.HasValue || sortedShiftRows == null || sortedShiftRows.Count == 0)
+                return null;
+
+            DateTime gocator = gocatorTime.Value;
+            ShiftRow matchedRow = null;
+            double minDiff = double.MaxValue;
+
+            foreach (var shiftRow in sortedShiftRows)
+            {
+                if (!shiftRow.FullTimestamp.HasValue) continue;
+                DateTime shiftTime = shiftRow.FullTimestamp.Value;
+                double diff = (gocator - shiftTime).TotalSeconds;
+                if (diff >= 0 && diff <= 10 && diff < minDiff)
+                {
+                    minDiff = diff;
+                    matchedRow = shiftRow;
+                }
+            }
+            return matchedRow;
+        }
+
+        private static void WriteNormalizedReportCsv(
+            string filePath,
+            IList<(string Date, string Timestamp, string Shift, string Attribute, string VisionStation, string Value)> normalizedRows)
+        {
+            static string EscapeCsv(string value)
+            {
+                if (value == null) return "";
+                if (value.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0)
+                    return "\"" + value.Replace("\"", "\"\"") + "\"";
+                return value;
+            }
+
+            using (var writer = new StreamWriter(filePath, false, Encoding.UTF8))
+            {
+                writer.WriteLine("Site,Date,Timestamp,Shift,CHEPID,Attribute,VisionStation,Value");
+                foreach (var row in normalizedRows)
+                {
+                    string chepId = $"{row.Date}|{row.Timestamp}";
+                    writer.WriteLine(
+                        $"{EscapeCsv("AUB6")}," +
+                        $"{EscapeCsv(row.Date)}," +
+                        $"{EscapeCsv(row.Timestamp)}," +
+                        $"{EscapeCsv(row.Shift)}," +
+                        $"{EscapeCsv(chepId)}," +
+                        $"{EscapeCsv(row.Attribute)}," +
+                        $"{EscapeCsv(row.VisionStation)}," +
+                        $"{EscapeCsv(row.Value)}");
+                }
+            }
+        }
+
+        /// <summary>Builds the normalized report and writes it to CSV only. Returns the CSV path.</summary>
+        private string WriteNormalizedReportToCsv(string normalizedCsvOutputPath, CsvData gocatorData, ShiftData s1Data, ShiftData s2Data, ShiftData s4Data, ShiftData s5Data)
+        {
+            string dateCol = FindColumnByName(gocatorData.Headers, new[] { "top:date" });
+            string timestampCol = FindColumnByName(gocatorData.Headers, new[] { "top:timestamp" });
+            string shiftCol = FindColumnByName(gocatorData.Headers, new[] { "shift" });
+
+            var gocatorColumnsToProcess = new List<(string Header, string Attribute)>();
+            foreach (string header in gocatorData.Headers)
+            {
+                if (GocatorIgnoreColumns.Contains(header)) continue;
+                string attribute = StripGocatorColumnPrefix(header);
+                gocatorColumnsToProcess.Add((header, attribute));
+            }
+
+            var normalizedRows = new List<(string Date, string Timestamp, string Shift, string Attribute, string VisionStation, string Value)>();
+
+            foreach (var gocatorRow in gocatorData.Rows)
+            {
+                string date = "";
+                string ts = "";
+                string shift = "";
+                if (!string.IsNullOrEmpty(dateCol) && gocatorRow.Data.ContainsKey(dateCol)) date = gocatorRow.Data[dateCol];
+                if (!string.IsNullOrEmpty(timestampCol) && gocatorRow.Data.ContainsKey(timestampCol)) ts = gocatorRow.Data[timestampCol];
+                if (!string.IsNullOrEmpty(shiftCol) && gocatorRow.Data.ContainsKey(shiftCol)) shift = gocatorRow.Data[shiftCol];
+
+                foreach (var (header, attribute) in gocatorColumnsToProcess)
+                {
+                    string value = gocatorRow.Data.ContainsKey(header) ? gocatorRow.Data[header] : "";
+                    normalizedRows.Add((date, ts, shift, attribute, "Gocator", value));
+                }
+
+                var stationDataList = new[] { s1Data, s2Data, s4Data, s5Data };
+                foreach (var stationData in stationDataList)
+                {
+                    if (stationData == null) continue;
+                    var sortedShiftRows = stationData.Rows
+                        .Where(r => r.FullTimestamp.HasValue)
+                        .OrderBy(r => r.FullTimestamp)
+                        .ToList();
+                    ShiftRow matchedRow = FindMatchingShiftRow(gocatorRow.FullTimestamp, sortedShiftRows);
+                    if (matchedRow == null) continue;
+
+                    string visionStation = GetStationDisplayName(stationData.Station);
+                    var keyColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Station", "Date", "Timestamp", "Shift" };
+
+                    for (int j = 0; j < stationData.Headers.Length; j++)
+                    {
+                        string header = stationData.Headers[j];
+                        if (keyColumns.Contains(header)) continue;
+
+                        string subHeader = (stationData.SubHeaders != null && j < stationData.SubHeaders.Length)
+                            ? (stationData.SubHeaders[j] ?? "")
+                            : "";
+                        string attribute = string.IsNullOrEmpty(subHeader) ? header : (subHeader + "_" + header);
+                        string value = (matchedRow.Values != null && j < matchedRow.Values.Length) ? (matchedRow.Values[j] ?? "") : "";
+                        normalizedRows.Add((date, ts, shift, attribute, visionStation, value));
+                    }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(normalizedCsvOutputPath))
+            {
+                WriteNormalizedReportCsv(normalizedCsvOutputPath, normalizedRows);
+                return normalizedCsvOutputPath;
+            }
+            return null;
         }
 
         private void WriteEmptyShiftSheet(ExcelWorksheet sheet, CsvData gocatorData, string station)
